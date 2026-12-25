@@ -18,9 +18,9 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 
 ## Camera examples
 
-| X2D + AMS HT | P1S |
+| Telegram report (X2D) | Camera frame (P1S) |
 |---|---|
-| ![X2D camera](docs/x2d_camera.jpg) | ![P1S camera](docs/p1s_camera.jpg) |
+| ![Telegram report](docs/telegram_report.jpg) | ![P1S camera](docs/p1s_camera.jpg) |
 
 ## Requirements
 
