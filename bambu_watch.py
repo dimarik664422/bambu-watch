@@ -389,6 +389,7 @@ class Watcher(threading.Thread):
         self.total = 0.0
         self.step = 0.0
         self.sent = 0
+        self.report_total = 0
         self.want = max(1, int(p.get("reports_per_print", cfg.get("reports_per_print", 10))))
         self.min_gap = max(30.0, float(p.get("min_gap_min", cfg.get("min_gap_min", 1))) * 60)
         self.paused_at = None
@@ -421,10 +422,12 @@ class Watcher(threading.Thread):
         save_state(self.p, {
             "job": self.job, "started_at": self.started_at, "plan": self.plan,
             "total": self.total, "step": self.step, "sent": self.sent,
+            "report_total": self.report_total,
         })
 
     def clear_state(self) -> None:
         self.plan, self.total, self.step, self.sent = [], 0.0, 0.0, 0
+        self.report_total = 0
         self.started_at, self.job, self.paused_at = None, "", None
         save_state(self.p, {})
 
@@ -444,6 +447,7 @@ class Watcher(threading.Thread):
         self.plan = [now + self.step * i for i in range(1, parts)]
         self.total = total
         self.sent = 1
+        self.report_total = len(self.plan) + 2
 
     def restore(self) -> bool:
         st = load_state(self.p)
@@ -457,6 +461,7 @@ class Watcher(threading.Thread):
         self.total = float(st.get("total") or 0)
         self.step = float(st.get("step") or 0)
         self.sent = int(st.get("sent") or 1)
+        self.report_total = int(st.get("report_total") or (self.sent + len(self.plan) + 1))
         self.started_at = st.get("started_at")
         log.info("%s план восстановлен: осталось %d отчётов, шаг %d мин",
                  self.label(), len(self.plan), max(1, round(self.step / 60)))
@@ -524,7 +529,7 @@ class Watcher(threading.Thread):
                 mins = int((now - self.started_at) / 60)
                 dur = (f"Длительность: {mins // 60}ч {mins % 60:02d}м\n" if self.lang == "ru"
                        else f"Duration: {mins // 60}h {mins % 60:02d}m\n")
-            self.send(self.tr("✅ Печать завершена\n", "✅ Print finished\n") + dur)
+            self.send(self.tr("✅ Печать завершена\n", "✅ Print finished\n") + dur, final=True)
             self.clear_state()
         elif state == "FAILED":
             self.send(self.tr("❌ Ошибка печати\n", "❌ Print failed\n"))
@@ -583,14 +588,19 @@ class Watcher(threading.Thread):
         except Exception as exc:  # noqa: BLE001
             log.warning("%s не смог сохранить кадр локально: %s", self.label(), exc)
 
-    def send(self, prefix: str) -> None:
+    def send(self, prefix: str, final: bool = False) -> None:
         cap = self.label() + " " + prefix + describe(self.print, self.lang)
-        if self.step:
-            total_reports = self.sent + len(self.plan) + 1
-            if self.lang == "ru":
-                cap += f"\nотчёт {self.sent} из {total_reports}"
+        if self.step and self.report_total:
+            if final:
+                total_reports = self.report_total
+                idx = total_reports
             else:
-                cap += f"\nreport {self.sent} of {total_reports}"
+                total_reports = self.report_total
+                idx = self.sent
+            if self.lang == "ru":
+                cap += f"\nотчёт {idx} из {total_reports}"
+            else:
+                cap += f"\nreport {idx} of {total_reports}"
         frame = grab_frame(self.cfg, self.p)
         if frame:
             self.save_frame(frame)
