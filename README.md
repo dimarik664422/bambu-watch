@@ -1,5 +1,7 @@
 # Bambu Watch
 
+**Download:** [bambu_watch_multi_kit.zip](https://github.com/dimarik664422/bambu-watch/releases/latest)
+
 Monitor multiple Bambu Lab printers over the local network and send print progress + camera frames to Telegram.
 
 ## Features
