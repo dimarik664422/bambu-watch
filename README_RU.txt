@@ -1,3 +1,4 @@
+Скачать: https://github.com/dimarik664422/bambu-watch/releases/latest
 BAMBU WATCH (НЕСКОЛЬКО ПРИНТЕРОВ) -> TELEGRAM
 ====================================================
 
