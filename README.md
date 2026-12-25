@@ -2,9 +2,13 @@
 
 **Download:** [bambu_watch_multi_kit.zip](https://github.com/dimarik664422/bambu-watch/releases/latest)
 
+**Language / Язык:** [EN](#en) | [RU](#ru)
+
+## EN
+
 Monitor multiple Bambu Lab printers over the local network and send print progress + camera frames to Telegram.
 
-## Features
+### Features
 
 - Multiple printers in one config/watcher; one thread per printer.
 - Reports per print: start + N intermediate frames + finish, evenly spaced (default 12 total).
@@ -16,13 +20,13 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 - Windows kit: `install.bat` bootstraps Python, installs dependencies and ffmpeg, checks every printer, and registers autostart. Runs silently via `pythonw` + `start_hidden.vbs`.
 - Installer and reports support English and Russian.
 
-## Camera examples
+### Camera examples
 
 | Telegram report (X2D) | Camera frame (P1S) |
 |---|---|
 | ![Telegram report](docs/telegram_report.jpg) | ![P1S camera](docs/p1s_camera.jpg) |
 
-## Requirements
+### Requirements
 
 - Windows 10/11 (Linux/macOS work too; configure autostart manually).
 - Bambu Lab printer(s) in LAN Only mode with Developer Mode enabled.
@@ -30,7 +34,7 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 - Windows: Python is installed automatically by `install.bat` if missing.
 - Printer LAN Access Code; serial for P1S/P1P/A1 (needed for `pushall` while idle).
 
-## Install
+### Install
 
 1. Extract the archive into a folder without spaces or Cyrillic, e.g. `C:\bambu_watch`.
 2. Run `install.bat`.
@@ -43,7 +47,7 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 5. Enter printer details; answer `y`/`n` to "Add another printer?".
 6. The installer verifies Telegram, status and a camera frame for each printer and registers autostart.
 
-## Telegram relay (for networks blocking api.telegram.org)
+### Telegram relay (for networks blocking api.telegram.org)
 
 Deploy `relay_worker.js` on Cloudflare Workers:
 
@@ -52,7 +56,7 @@ Deploy `relay_worker.js` on Cloudflare Workers:
 3. Copy the Worker URL, e.g. `https://tg-relay.username.workers.dev`.
 4. In the installer choose mode 4 and paste `https://...workers.dev/?token=RELAY_TOKEN`.
 
-## Commands
+### Commands
 
 ```text
 python bambu_watch.py                 # run watcher
@@ -64,10 +68,82 @@ python bambu_watch.py --plan          # report schedule for current print
 python bambu_watch.py --diag          # Telegram connectivity diagnostics
 ```
 
-## config.json
+### config.json
 
 `config.json` is created by the installer and is **not** part of the repository. See `config.example.json` for the schema. Do not commit real tokens, access codes, serials or chat IDs.
 
-## License
+### License
 
 MIT — see `LICENSE`. Author: [dimarik664422](https://github.com/dimarik664422).
+
+## RU
+
+Следит за несколькими принтерами Bambu Lab по локальной сети и присылает в Telegram статус печати и кадры с камеры.
+
+### Возможности
+
+- Несколько принтеров в одном `config.json` и одном вотчере; отдельный поток на каждый принтер.
+- Отчёты по печати: старт + N промежуточных кадров + финиш, равномерно (по умолчанию 12 отчётов всего).
+- Уведомления о паузе, возобновлении и ошибке; состояние каждого принтера сохраняется при перезапуске ПК.
+- Камера:
+  - X2D / X1 / H2 / P2S: RTSPS на порту 322 (нужен ffmpeg).
+  - P1S / P1P / A1: JPEG по TLS на порту 6000 (встроено, ffmpeg не нужен).
+- Доставка в Telegram: напрямую, через VPN, локальный HTTP-прокси или Cloudflare-релей.
+- Набор для Windows: `install.bat` сам ставит Python, зависимости и ffmpeg, проверяет каждый принтер и включает автозапуск. Работает незаметно в фоне через `pythonw` + `start_hidden.vbs`.
+- Установщик и отчёты поддерживают русский и английский языки.
+
+### Примеры кадров
+
+| Отчёт в Telegram (X2D) | Кадр с камеры (P1S) |
+|---|---|
+| ![Отчёт в Telegram](docs/telegram_report.jpg) | ![Камера P1S](docs/p1s_camera.jpg) |
+
+### Требования
+
+- Windows 10/11 (Linux/macOS тоже работают, но автозапуск настройте вручную).
+- Принтер(ы) Bambu Lab в режиме LAN Only с включённым Developer Mode.
+- Камера: включён LAN Only Liveview, где это требуется (X2D/X1/H2/P2S).
+- Windows: если Python не установлен, `install.bat` поставит его сам.
+- LAN Access Code принтера; для P1S/P1P/A1 также нужен серийный номер (для `pushall`, когда принтер спит).
+
+### Установка
+
+1. Распакуйте архив в папку без пробелов и кириллицы, например `C:\bambu_watch`.
+2. Запустите `install.bat`.
+3. Выберите язык.
+4. Выберите режим Telegram:
+   1. Напрямую
+   2. Через VPN (сначала поднимите VPN, потом введите токен и chat id)
+   3. Через локальный HTTP-прокси
+   4. Через Cloudflare-релей (токен бота хранится в секретах Worker; локально сохраняются только адрес релея и chat id)
+5. Введите данные принтера; на вопрос «Есть ещё принтер?» отвечайте `y`/`n`.
+6. Установщик проверит Telegram, статус и кадр с камеры каждого принтера и зарегистрирует автозапуск.
+
+### Telegram-релей (если сеть блокирует api.telegram.org)
+
+Разверните `relay_worker.js` на Cloudflare Workers:
+
+1. Создайте Worker и вставьте содержимое файла.
+2. Добавьте секреты: `BOT_TOKEN` (токен бота) и `RELAY_TOKEN` (любая длинная случайная строка).
+3. Скопируйте адрес Worker, например `https://tg-relay.username.workers.dev`.
+4. В установщике выберите режим 4 и вставьте `https://...workers.dev/?token=RELAY_TOKEN`.
+
+### Команды
+
+```text
+python bambu_watch.py                 # запустить вотчер
+python bambu_watch.py --test          # отправить тестовое сообщение в Telegram
+python bambu_watch.py --status        # статус всех принтеров
+python bambu_watch.py --status --printer=p1
+python bambu_watch.py --snap          # по одному кадру с каждого принтера
+python bambu_watch.py --plan          # расписание отчётов для текущей печати
+python bambu_watch.py --diag          # диагностика связи с Telegram
+```
+
+### config.json
+
+`config.json` создаёт установщик; в репозиторий он **не входит**. Схема — в `config.example.json`. Не публикуйте реальные токены, коды доступа, серийники и chat id.
+
+### Лицензия
+
+MIT — см. `LICENSE`. Автор: [dimarik664422](https://github.com/dimarik664422).
