@@ -1,0 +1,32 @@
+{
+  "telegram_mode": "direct",
+  "bot_token": "1234567890:AA...",
+  "chat_id": "123456789",
+  "proxy": "",
+  "relay": "",
+  "printers": [
+    {
+      "id": "p1",
+      "name": "X2D",
+      "printer_ip": "192.168.1.50",
+      "serial": "",
+      "access_code": "XXXXXXXX",
+      "mqtt_port": 8883,
+      "camera_port": 322
+    },
+    {
+      "id": "p2",
+      "name": "P1S",
+      "printer_ip": "192.168.1.51",
+      "serial": "",
+      "access_code": "XXXXXXXX",
+      "mqtt_port": 8883,
+      "camera_port": 322
+    }
+  ],
+  "reports_per_print": 10,
+  "min_gap_min": 1,
+  "default_total_min": 120,
+  "save_frames": true,
+  "ffmpeg": ""
+}
