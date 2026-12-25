@@ -16,6 +16,12 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 - Windows kit: `install.bat` bootstraps Python, installs dependencies and ffmpeg, checks every printer, and registers autostart. Runs silently via `pythonw` + `start_hidden.vbs`.
 - Installer and reports support English and Russian.
 
+## Camera examples
+
+| X2D + AMS HT | P1S |
+|---|---|
+| ![X2D camera](docs/x2d_camera.jpg) | ![P1S camera](docs/p1s_camera.jpg) |
+
 ## Requirements
 
 - Windows 10/11 (Linux/macOS work too; configure autostart manually).
