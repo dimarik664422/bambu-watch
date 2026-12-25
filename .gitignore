@@ -1,0 +1,8 @@
+config.json
+config.example.local.json
+watch_state*.json
+bambu_watch.log
+frames/
+__pycache__/
+*.pyc
+*.token
