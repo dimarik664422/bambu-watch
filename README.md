@@ -2,7 +2,7 @@
 
 **Download:** [bambu_watch_multi_kit.zip](https://github.com/dimarik664422/bambu-watch/releases/latest)
 
-**Language / Язык:** [EN](#en) | [RU](#ru)
+**Language / Язык:** [EN](#en) | [RU](#ru) · **Router / Роутер:** [EN](README_ROUTER.md) | [RU](README_ROUTER_RU.md)
 
 ## EN
 
@@ -80,6 +80,10 @@ python bambu_watch.py --diag          # Telegram connectivity diagnostics
 
 MIT — see `LICENSE`. Author: [dimarik664422](https://github.com/dimarik664422).
 
+## Router (always-on)
+
+You can run the watcher on an OpenWrt router so notifications keep coming when the PC is off. Full guide: [README_ROUTER.md](README_ROUTER.md).
+
 ## RU
 
 Следит за несколькими принтерами Bambu Lab по локальной сети и присылает в Telegram статус печати и кадры с камеры.
@@ -155,3 +159,9 @@ python bambu_watch.py --diag          # диагностика связи с Tel
 ### Лицензия
 
 MIT — см. `LICENSE`. Автор: [dimarik664422](https://github.com/dimarik664422).
+
+### Запуск на роутере (always-on)
+
+Вотчер можно запустить на OpenWrt-роутере, чтобы уведомления приходили и при выключенном ПК. Полная инструкция: [README_ROUTER_RU.md](README_ROUTER_RU.md).
+
+Сначала на ПК делаем `config.json`, потом переносим его и `bambu_watch.py` на роутер, ставим пакеты и включаем сервис. На ПК после этого запускаем `uninstall.bat`.
