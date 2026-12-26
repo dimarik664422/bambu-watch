@@ -277,7 +277,7 @@ def grab_frame(cfg: dict, p: dict, timeout: int = 30) -> str | None:
     url = f"rtsps://bblp:{p['access_code']}@{p['printer_ip']}:{p.get('camera_port', 322)}/streaming/live/1"
     out = Path(tempfile.gettempdir()) / f"bambu_{p['id']}_{int(time.time())}.jpg"
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-           "-rtsp_transport", "tcp", "-tls_verify", "0",
+           "-rtsp_transport", "tcp",
            "-i", url, "-frames:v", "1", "-q:v", "3", str(out)]
     try:
         res = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
