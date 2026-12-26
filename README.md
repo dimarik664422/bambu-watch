@@ -47,6 +47,10 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 5. Enter printer details; answer `y`/`n` to "Add another printer?".
 6. The installer verifies Telegram, status and a camera frame for each printer and registers autostart.
 
+### Uninstall (Windows)
+
+Run `uninstall.bat` from the program folder: it stops the watcher, removes the `BambuWatch` autostart entry and deletes `config.json`, watch state, frames and the log. Program files stay in the folder.
+
 ### Telegram relay (for networks blocking api.telegram.org)
 
 Deploy `relay_worker.js` on Cloudflare Workers:
@@ -118,6 +122,10 @@ MIT — see `LICENSE`. Author: [dimarik664422](https://github.com/dimarik664422)
    4. Через Cloudflare-релей (токен бота хранится в секретах Worker; локально сохраняются только адрес релея и chat id)
 5. Введите данные принтера; на вопрос «Есть ещё принтер?» отвечайте `y`/`n`.
 6. Установщик проверит Telegram, статус и кадр с камеры каждого принтера и зарегистрирует автозапуск.
+
+### Удаление (Windows)
+
+Запустите `uninstall.bat` в папке программы: он остановит вотчер, уберёт автозапуск `BambuWatch` и удалит `config.json`, состояние, кадры и лог. Файлы программы останутся в папке.
 
 ### Telegram-релей (если сеть блокирует api.telegram.org)
 
