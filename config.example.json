@@ -28,5 +28,7 @@
   "min_gap_min": 1,
   "default_total_min": 120,
   "save_frames": true,
+  "send_thumbnail": true,
+  "thumbnail_black_bg": true,
   "ffmpeg": ""
 }

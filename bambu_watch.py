@@ -12,6 +12,9 @@ printer_ip/access_code — они считаются одним принтеро
 
 from __future__ import annotations
 
+import ftplib
+import hashlib
+import io
 import json
 import logging
 import mimetypes
@@ -29,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -149,7 +153,8 @@ def _opener(cfg: dict):
     return opener
 
 
-def tg_send(cfg: dict, method: str, fields: dict, photo: str | None = None) -> bool:
+def tg_send(cfg: dict, method: str, fields: dict, photo: str | None = None,
+            upload_field: str = "photo") -> bool:
     relay = (cfg.get("relay") or "").strip()
     if relay:
         url = f"{relay}{'&' if '?' in relay else '?'}method={method}"
@@ -163,7 +168,7 @@ def tg_send(cfg: dict, method: str, fields: dict, photo: str | None = None) -> b
         with open(photo, "rb") as fh:
             data = fh.read()
         mime = mimetypes.guess_type(photo)[0] or "image/jpeg"
-        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; "
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{upload_field}\"; "
                  f"filename=\"{Path(photo).name}\"\r\nContent-Type: {mime}\r\n\r\n").encode()
         body += data + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
@@ -193,6 +198,13 @@ def tg_photo(cfg: dict, path: str, caption: str = "") -> bool:
     if caption:
         fields["caption"] = caption[:1000]
     return tg_send(cfg, "sendPhoto", fields, photo=path)
+
+
+def tg_document(cfg: dict, path: str, caption: str = "") -> bool:
+    fields = {"chat_id": cfg["chat_id"]}
+    if caption:
+        fields["caption"] = caption[:1024]
+    return tg_send(cfg, "sendDocument", fields, photo=path, upload_field="document")
 
 
 # ----------------------------------------------------------------- Camera ---
@@ -292,6 +304,314 @@ def grab_frame(cfg: dict, p: dict, timeout: int = 30) -> str | None:
     err = (res.stderr or b"").decode("utf-8", "ignore").strip().splitlines()
     log.error("ffmpeg не получил кадр: %s", err[-1] if err else "нет вывода")
     return None
+
+
+# -------------------------------------------------------------- Thumbnail ---
+
+_THUMB_MAGIC_LOGIN = 0x0101013F
+_THUMB_MAGIC_CTRL = 0x0102013F
+_THUMB_CONTINUE = 1
+_THUMB_FILE_DOWNLOAD = 4
+
+
+class _ThumbTunnel:
+    """TLS :6000 file tunnel (X2D/P2S/H2): read one member of current job."""
+
+    def __init__(self, host: str, access_code: str, timeout: float = 10.0):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        ctx.set_ciphers("DEFAULT@SECLEVEL=0")
+        self.sock = ctx.wrap_socket(
+            socket.create_connection((host, 6000), timeout), server_hostname=host)
+        self.sock.settimeout(timeout)
+        self.frame_seq = 0
+        self.seq = 0
+        self._send(_THUMB_MAGIC_LOGIN,
+                   b"bblp".ljust(8, b"\0") + access_code.encode("ascii", "ignore").ljust(8, b"\0"))
+        self._recv()
+        setup = {"sequence": 0, "mtype": 12291,
+                 "req": {"t_av": 1, "mtype": 12289, "peer_t": 3, "pid": "bambu-watch", "ver": "02.03.00.00"}}
+        self._send(_THUMB_MAGIC_CTRL, json.dumps(setup).encode())
+        self._recv()
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _send(self, magic: int, payload: bytes) -> None:
+        self.sock.sendall(struct.pack("<IIII", len(payload), magic, self.frame_seq, 0) + payload)
+        self.frame_seq += 1
+
+    def _read(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("tunnel closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _recv(self) -> bytes:
+        length, _magic, _seq, _zero = struct.unpack("<IIII", self._read(16))
+        if length > 8 * 1024 * 1024:
+            raise ValueError("too large frame")
+        return self._read(length)
+
+    def project_member(self, member: str) -> bytes:
+        self.seq += 1
+        param = json.dumps({"sequence_id": 1, "version": 1, "peer_host": "studio",
+                            "command": "get_project_file", "file_rel_path": member}).encode()
+        req = {"mtype": 12289, "cmdtype": _THUMB_FILE_DOWNLOAD, "sequence": self.seq,
+               "req": {"path": "mem:/16", "offset": 0, "mem_dl_param_size": len(param)}}
+        self._send(_THUMB_MAGIC_CTRL, json.dumps(req).encode() + b"\n\n" + param)
+        head = None
+        data = bytearray()
+        final: dict = {}
+        while True:
+            payload = self._recv()
+            text, _, body = payload.partition(b"\n\n")
+            reply = json.loads(text)
+            if reply.get("sequence") != self.seq or "result" not in reply:
+                continue
+            info = reply.get("reply", {})
+            if head is None and "mem_dl_param_size" in info:
+                size = info["mem_dl_param_size"]
+                head = json.loads(body[:size])
+                data.extend(body[size:])
+            else:
+                data.extend(body)
+            if len(data) > 8 * 1024 * 1024:
+                raise ValueError("thumbnail too large")
+            final = info
+            if reply["result"] != _THUMB_CONTINUE:
+                break
+        if head is None or head.get("err_no") != 0 or not data:
+            raise ValueError(f"member refused: {None if head is None else head.get('err_no')}")
+        if hashlib.md5(data).hexdigest() != final.get("file_md5"):
+            raise ValueError("checksum mismatch")
+        return bytes(data)
+
+
+class _ReuseFTPS(ftplib.FTP_TLS):
+    """Implicit FTPS with TLS session reuse (Bambu X2D/X1 otherwise gives 522)."""
+
+    def connect(self, host="", port=0, timeout=-999, source_address=None):
+        self.host = host or self.host
+        self.port = port or self.port
+        if timeout != -999:
+            self.timeout = timeout
+        raw = socket.create_connection((self.host, self.port), self.timeout)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        self.context = ctx
+        self.sock = ctx.wrap_socket(raw, server_hostname=self.host)
+        self.af = self.sock.family
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        return self.welcome
+
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p:
+            conn = self.context.wrap_socket(conn, server_hostname=self.host,
+                                            session=self.sock.session)
+        return conn, size
+
+
+def _thumb_from_tunnel(p: dict, plate: int) -> bytes | None:
+    try:
+        tun = _ThumbTunnel(p["printer_ip"], p["access_code"], timeout=10.0)
+    except Exception as exc:  # noqa: BLE001
+        log.info("%s thumbnail tunnel: %s", p.get("name") or p.get("id"), exc)
+        return None
+    try:
+        for member in (f"Metadata/plate_{plate}.png", "Metadata/plate_1.png"):
+            try:
+                data = tun.project_member(member)
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    return data
+            except Exception as exc:  # noqa: BLE001
+                log.info("%s thumbnail %s: %s", p.get("name") or p.get("id"), member, exc)
+        return None
+    finally:
+        tun.close()
+
+
+def _thumb_from_ftps(p: dict, gcode_file: str, subtask: str, plate: int) -> bytes | None:
+    def add_candidate(seq: list, name: str) -> None:
+        name = (name or "").strip().replace("\\", "/")
+        while name.startswith("/"):
+            name = name[1:]
+        if name and name not in seq:
+            seq.append(name)
+
+    candidates: list[str] = []
+    add_candidate(candidates, os.path.basename(gcode_file) if gcode_file else "")
+    if gcode_file and not gcode_file.startswith("/data/"):
+        add_candidate(candidates, gcode_file)
+    if subtask:
+        add_candidate(candidates, f"{subtask}.gcode.3mf")
+        add_candidate(candidates, f"{subtask}.3mf")
+        add_candidate(candidates, subtask)
+    candidates = [c for c in candidates if c.lower().endswith((".3mf", ".gcode.3mf"))]
+    ftp = _ReuseFTPS()
+    try:
+        ftp.connect(p["printer_ip"], 990, timeout=12)
+        ftp.login("bblp", p["access_code"])
+        ftp.prot_p()
+        names: list[str] = []
+        try:
+            names = ftp.nlst()
+        except Exception:  # noqa: BLE001
+            pass
+        if subtask:
+            low = subtask.casefold()
+            for n in names:
+                if n.casefold() == low + ".gcode.3mf" or n.casefold() == low + ".3mf":
+                    add_candidate(candidates, n)
+                elif n.casefold().startswith(low) and n.casefold().endswith(".gcode.3mf"):
+                    add_candidate(candidates, n)
+        if gcode_file:
+            base = os.path.basename(gcode_file).casefold()
+            for n in names:
+                if n.casefold() == base:
+                    add_candidate(candidates, n)
+        raw = None
+        for name in candidates:
+            try:
+                buf = io.BytesIO()
+                ftp.retrbinary("RETR " + name, buf.write)
+                raw = buf.getvalue()
+                break
+            except Exception:  # noqa: BLE001
+                continue
+        if not raw:
+            return None
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        zn = z.namelist()
+        wanted = [f"Metadata/plate_{plate}.png",
+                  f"Metadata/plate_no_light_{plate}.png",
+                  f"Metadata/plate_{plate}_small.png",
+                  "Metadata/plate_1.png"]
+        for w in wanted:
+            if w in zn:
+                data = z.read(w)
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    return data
+        for n in zn:
+            if n.startswith("Metadata/plate_") and n.endswith(".png") and "_small" not in n:
+                data = z.read(n)
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    return data
+        return None
+    except Exception as exc:  # noqa: BLE001
+        log.info("%s thumbnail ftps: %s", p.get("name") or p.get("id"), exc)
+        return None
+    finally:
+        try:
+            ftp.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _thumb_on_black(cfg: dict, path: Path) -> None:
+    """Crop transparent margins and fit the figure to fill the black square."""
+    out = path.with_name(path.stem + "_black.png")
+    try:
+        head = path.read_bytes()[:24]
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or len(head) < 24:
+            return
+        w = int.from_bytes(head[16:20], "big")
+        h = int.from_bytes(head[20:24], "big")
+        if not (1 <= w <= 4096 and 1 <= h <= 4096):
+            return
+        ffmpeg = cfg.get("ffmpeg") or ""
+        if not ffmpeg:
+            for cand in (BASE / "ffmpeg.exe", BASE / "ffmpeg"):
+                if cand.exists():
+                    ffmpeg = str(cand)
+                    break
+        if not ffmpeg:
+            ffmpeg = "ffmpeg"
+        # Find the bounding box of non-transparent pixels.
+        box = None
+        try:
+            probe = subprocess.run(
+                [ffmpeg, "-hide_banner", "-i", str(path),
+                 "-vf", "alphaextract,bbox=min_val=1", "-frames:v", "1", "-f", "null", "-"],
+                capture_output=True, timeout=20, creationflags=NO_WINDOW)
+            err = (probe.stderr or b"").decode("utf-8", "ignore")
+            m = re.search(r"crop=(\d+):(\d+):(\d+):(\d+)", err)
+            if m:
+                cw, ch, cx, cy = (int(v) for v in m.groups())
+                if cw > 0 and ch > 0 and cw <= w and ch <= h:
+                    box = (cw, ch, cx, cy)
+        except Exception as exc:  # noqa: BLE001
+            log.info("thumbnail bbox: %s", exc)
+        if box:
+            cw, ch, cx, cy = box
+            fc = (f"[1:v]crop={cw}:{ch}:{cx}:{cy},"
+                  f"scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+                  f"[0:v][fg]overlay=(W-w)/2:(H-h)/2:format=auto,format=rgb24")
+        else:
+            fc = (f"[0:v][1:v]overlay=format=auto,format=rgb24")
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+               "-f", "lavfi", "-i", "color=c=black:s=512x512",
+               "-i", str(path),
+               "-filter_complex", fc,
+               "-frames:v", "1", str(out)]
+        res = subprocess.run(cmd, capture_output=True, timeout=20, creationflags=NO_WINDOW)
+        if out.exists() and out.stat().st_size > 0:
+            os.replace(out, path)
+            return
+        err = (res.stderr or b"").decode("utf-8", "ignore").strip().splitlines()
+        log.warning("thumbnail black bg: ffmpeg не сработал: %s", err[-1] if err else "нет файла")
+    except FileNotFoundError:
+        log.warning("thumbnail black bg: ffmpeg не найден — отправляю исходный PNG")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("thumbnail black bg: %s", exc)
+    try:
+        out.unlink()
+    except OSError:
+        pass
+
+
+def grab_thumbnail(cfg: dict, p: dict, state: dict) -> str | None:
+    """PNG-thumbnail of the current/last job's plate; None if unavailable."""
+    if not cfg.get("send_thumbnail", True):
+        return None
+    try:
+        gcode_file = str(state.get("gcode_file") or "")
+        subtask = str(state.get("subtask_name") or "")
+        m = re.search(r"(?i)plate[_ -]?(\d+)", gcode_file + " " + subtask)
+        plate = int(m.group(1)) if m else 1
+        model = str(p.get("model") or p.get("name") or "").lower()
+        data = None
+        if any(x in model for x in ("x2d", "p2s", "h2")):
+            data = _thumb_from_tunnel(p, plate)
+            if data is None:
+                data = _thumb_from_ftps(p, gcode_file, subtask, plate)
+        else:
+            data = _thumb_from_ftps(p, gcode_file, subtask, plate)
+            if data is None and not any(x in model for x in ("p1", "a1")):
+                data = _thumb_from_tunnel(p, plate)
+        if not data:
+            return None
+        safe = re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(p.get("name") or p["id"]))
+        safe = safe.strip(" ._") or str(p["id"])
+        out = Path(tempfile.gettempdir()) / f"{safe}_plate{plate}.png"
+        out.write_bytes(data)
+        if cfg.get("thumbnail_black_bg", True):
+            _thumb_on_black(cfg, out)
+        log.info("%s thumbnail готов: %s (%d байт)", p.get("name") or p.get("id"), out.name, out.stat().st_size)
+        return str(out)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s thumbnail: %s", p.get("name") or p.get("id"), exc)
+        return None
 
 
 # --------------------------------------------------------------------- MQTT ---
@@ -394,6 +714,8 @@ class Watcher(threading.Thread):
         self.min_gap = max(30.0, float(p.get("min_gap_min", cfg.get("min_gap_min", 1))) * 60)
         self.paused_at = None
         self.restored = False
+        self.thumb_pre = None
+        self.thumb_pre_job = None
         self.client = None
         self.lang = "en" if str(cfg.get("language", "ru")).lower().startswith("en") else "ru"
 
@@ -418,6 +740,35 @@ class Watcher(threading.Thread):
     def job_key(self) -> str:
         return f"{self.print.get('subtask_name') or ''}|{self.print.get('total_layer_num') or ''}"
 
+    def drop_pre_thumb(self) -> None:
+        if self.thumb_pre:
+            try:
+                os.unlink(self.thumb_pre)
+            except OSError:
+                pass
+        self.thumb_pre = None
+        self.thumb_pre_job = None
+
+    def prefetch_thumbnail(self) -> None:
+        job = self.job_key()
+        if self.thumb_pre and self.thumb_pre_job == job:
+            return
+        self.drop_pre_thumb()
+        path = grab_thumbnail(self.cfg, self.p, self.print)
+        if path:
+            self.thumb_pre = path
+            self.thumb_pre_job = job
+
+    def take_thumbnail(self) -> str | None:
+        job = self.job_key()
+        if self.thumb_pre and self.thumb_pre_job == job:
+            path = self.thumb_pre
+            self.thumb_pre = None
+            self.thumb_pre_job = None
+            return path
+        self.drop_pre_thumb()
+        return grab_thumbnail(self.cfg, self.p, self.print)
+
     def save(self) -> None:
         save_state(self.p, {
             "job": self.job, "started_at": self.started_at, "plan": self.plan,
@@ -429,6 +780,7 @@ class Watcher(threading.Thread):
         self.plan, self.total, self.step, self.sent = [], 0.0, 0.0, 0
         self.report_total = 0
         self.started_at, self.job, self.paused_at = None, "", None
+        self.drop_pre_thumb()
         save_state(self.p, {})
 
     # ---- planning --------------------------------------------------------
@@ -510,6 +862,9 @@ class Watcher(threading.Thread):
         prev, self.last_state = self.last_state, state
         log.info("%s Статус: %s -> %s (%s)", self.label(), prev, state, describe(self.print, self.lang))
 
+        if state == "PREPARE":
+            self.prefetch_thumbnail()
+            return
         if state == "RUNNING":
             if prev == "PAUSE":
                 if self.paused_at:
@@ -539,10 +894,15 @@ class Watcher(threading.Thread):
         self.job = self.job_key()
         self.started_at = now
         total = self.estimate_total()
+        thumb = self.take_thumbnail()
+        if thumb:
+            log.info("%s thumbnail для первого отчёта: %s", self.label(), Path(thumb).name)
+        else:
+            log.info("%s thumbnail не получен — первый отчёт с камеры", self.label())
 
         if self.restore():
             self.restored = True
-            self.send(self.tr("🖨 Печать идёт\n", "🖨 Print in progress\n"))
+            self.send(self.tr("🖨 Печать идёт\n", "🖨 Print in progress\n"), thumb=thumb)
             return
         if total is None:
             total = float(self.p.get("default_total_min", self.cfg.get("default_total_min", 120))) * 60
@@ -553,10 +913,10 @@ class Watcher(threading.Thread):
         n = len(self.plan) + 2
         if self.lang == "ru":
             self.send(f"🖨 Печать началась — будет {n} отчётов, "
-                      f"каждые {max(1, round(self.step / 60))} мин\n")
+                      f"каждые {max(1, round(self.step / 60))} мин\n", thumb=thumb)
         else:
             self.send(f"🖨 Print started — {n} reports, "
-                      f"every {max(1, round(self.step / 60))} min\n")
+                      f"every {max(1, round(self.step / 60))} min\n", thumb=thumb)
 
     def tick(self, now: float) -> None:
         if not self.plan or now < self.plan[0]:
@@ -588,7 +948,7 @@ class Watcher(threading.Thread):
         except Exception as exc:  # noqa: BLE001
             log.warning("%s не смог сохранить кадр локально: %s", self.label(), exc)
 
-    def send(self, prefix: str, final: bool = False) -> None:
+    def send(self, prefix: str, final: bool = False, thumb: str | None = None) -> None:
         cap = self.label() + " " + prefix + describe(self.print, self.lang)
         if self.step and self.report_total:
             if final:
@@ -601,6 +961,15 @@ class Watcher(threading.Thread):
                 cap += f"\nотчёт {idx} из {total_reports}"
             else:
                 cap += f"\nreport {idx} of {total_reports}"
+        if thumb:
+            ok = tg_photo(self.cfg, thumb, "")
+            try:
+                os.unlink(thumb)
+            except OSError:
+                pass
+            if ok:
+                tg_message(self.cfg, cap)
+                return
         frame = grab_frame(self.cfg, self.p)
         if frame:
             self.save_frame(frame)

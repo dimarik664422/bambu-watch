@@ -12,6 +12,7 @@ Monitor multiple Bambu Lab printers over the local network and send print progre
 
 - Multiple printers in one config/watcher; one thread per printer.
 - Reports per print: start + N intermediate frames + finish, evenly spaced (default 12 total).
+- **Plate thumbnail preview at print start:** the 3MF plate image is sent as a separate full-width Telegram photo (transparent margins cropped and placed on a black background), followed by the text report. If no thumbnail is available, the camera frame is used instead.
 - Pause / resume / failure notifications, per-printer state survives PC restarts.
 - Camera:
   - X2D / X1 / H2 / P2S: RTSPS on port 322 (uses ffmpeg).
@@ -76,6 +77,8 @@ python bambu_watch.py --diag          # Telegram connectivity diagnostics
 
 `config.json` is created by the installer and is **not** part of the repository. See `config.example.json` for the schema. Do not commit real tokens, access codes, serials or chat IDs.
 
+Thumbnail options (optional): `"send_thumbnail": true` — send the plate preview at print start; `"thumbnail_black_bg": true` — crop transparent margins and use a black background (requires `ffmpeg`).
+
 ### License
 
 MIT — see `LICENSE`. Author: [dimarik664422](https://github.com/dimarik664422).
@@ -92,6 +95,7 @@ You can run the watcher on an OpenWrt router so notifications keep coming when t
 
 - Несколько принтеров в одном `config.json` и одном вотчере; отдельный поток на каждый принтер.
 - Отчёты по печати: старт + N промежуточных кадров + финиш, равномерно (по умолчанию 12 отчётов всего).
+- **Превью детали в начале печати:** картинка пластины из 3MF отправляется отдельным полноширинным фото в Telegram (прозрачные поля обрезаются, фон чёрный), а следом идёт текстовый отчёт. Если превью недоступно — отправляется кадр с камеры.
 - Уведомления о паузе, возобновлении и ошибке; состояние каждого принтера сохраняется при перезапуске ПК.
 - Камера:
   - X2D / X1 / H2 / P2S: RTSPS на порту 322 (нужен ffmpeg).
